@@ -154,22 +154,22 @@ let undo=[],redo=[],toastT=null,dragK=null;
 // ── 데이터 모델 ──
 function blank(){return {v:1,title:'2027학년도 5학년 시간표',classes:['1반','2반','3반','4반'],periods:[6,6,5,6,6],
   subjects:[],teachers:[],rooms:['영어실','과학실','강당/운동장'],base:{},weeks:{},events:[],
-  sem:{s1:{start:'2027-03-02',end:'2027-07-23'},s2:{start:'2027-08-23',end:'2027-12-31'}},log:[],sample:false,neis:null,ref:null}}
+  sem:{s1:{start:'2027-03-02',end:'2027-07-23'},s2:{start:'2027-08-23',end:'2027-12-31'}},log:[],sample:false,neis:null,ref:null,roomSlots:{}}}
 function sample(){
   const d=blank(); d.sample=true;
   const subs=[['국어',5,40],['수학',4,212],['사회',3,24],['과학',3,150],['영어',3,268],['체육',3,2],['음악',2,322],['미술',2,62],['실과',2,96],['도덕',1,184],['창체',1,240]];
-  d.subjects=subs.map(([name,n,hue],i)=>({id:'s'+i,name,hue,room:'',std:[n,n,n,n]}));
+  d.subjects=subs.map(([name,n,hue],i)=>({id:'s'+i,name,hue,room:name==='체육'?'강당/운동장':'',excl:name==='미술'||name==='체육',std:[n,n,n,n]}));
   d.teachers=[{id:'t0',name:'영어전담',subjects:['s4'],classes:[0,1,2,3],room:'영어실',hue:268},
-              {id:'t1',name:'과학전담',subjects:['s3'],classes:[0,1,2,3],room:'과학실',hue:150},
-              {id:'t2',name:'체육전담',subjects:['s5'],classes:[0,1,2,3],room:'강당/운동장',hue:2}];
+              {id:'t1',name:'과학전담',subjects:['s3'],classes:[0,1,2,3],room:'과학실',hue:150}];
   const pm=[0,1,3,4], put=(c,dd,p,s)=>d.base[c+'-'+dd+'-'+p]=s;
-  const seq=['s0','s1','s2','s0','s1','s6','s7','s7','s0','s2','s1','s8','s8','s0','s9','s2','s1','s6','s0','s10'];
+  const seq=['s0','s1','s2','s0','s1','s6','s0','s2','s1','s8','s8','s0','s9','s2','s1','s6','s0','s10'];
   for(let c=0;c<4;c++){
     for(const dd of [0,2,4])put(c,dd,pm[(c+dd)%4],'s4');
     for(const dd of [1,3,4])put(c,dd,pm[(c+dd+2)%4],'s3');
     for(const dd of [0,1,3])put(c,dd,pm[(c+dd+1)%4],'s5');
+    put(c,c,2,'s7');put(c,[1,3,4,0][c],5,'s7');   // 미술: 반끼리 겹치지 않게
     let i=c*3;
-    for(let dd=0;dd<5;dd++)for(let p=0;p<d.periods[dd];p++)if(!d.base[c+'-'+dd+'-'+p])put(c,dd,p,seq[i++%20]);
+    for(let dd=0;dd<5;dd++)for(let p=0;p<d.periods[dd];p++)if(!d.base[c+'-'+dd+'-'+p])put(c,dd,p,seq[i++%18]);
   }
   d.events=[{id:'e1',name:'현장체험학습',kind:'행사',start:'2027-04-23',end:'2027-04-23',classes:[0,1,2,3],periods:[]},
             {id:'e2',name:'운동회',kind:'행사',start:'2027-05-04',end:'2027-05-04',classes:[0,1,2,3],periods:[]},
@@ -182,11 +182,12 @@ function normalize(d){
   const o=Object.assign(b,d);
   o.classes=(Array.isArray(o.classes)&&o.classes.length?o.classes:b.classes).map(String);
   o.periods=DAYS.map((_,i)=>Math.min(8,Math.max(1,+(o.periods||[])[i]||6)));
-  o.subjects=o.subjects.map(s=>({id:String(s.id),name:String(s.name||''),hue:+s.hue||0,room:String(s.room||''),std:o.classes.map((_,i)=>+(s.std||[])[i]||0)}));
+  o.subjects=o.subjects.map(s=>({id:String(s.id),name:String(s.name||''),hue:+s.hue||0,room:String(s.room||''),excl:!!s.excl,std:o.classes.map((_,i)=>+(s.std||[])[i]||0)}));
   o.teachers=(o.teachers||[]).map(t=>({id:String(t.id),name:String(t.name||''),subjects:(t.subjects||[]).map(String),classes:(t.classes||[]).map(Number),room:String(t.room||''),hue:+t.hue||0}));
   o.rooms=(o.rooms||[]).map(String); o.base=o.base||{}; o.weeks=o.weeks||{}; o.events=o.events||[]; o.log=o.log||[];
   o.sem=Object.assign(b.sem,o.sem||{});
   if(!o.ref||typeof o.ref!=='object')o.ref=Object.assign({},o.base);
+  if(!o.roomSlots||typeof o.roomSlots!=='object')o.roomSlots={};
   o.neis=o.neis&&o.neis.code?{office:String(o.neis.office),code:String(o.neis.code),name:String(o.neis.name||''),grade:String(o.neis.grade||'5')}:null;
   return o;
 }
@@ -210,14 +211,21 @@ function buildGrid(week){
 function analyze(G,week){
   const items=[],cn=c=>S.classes[c];
   for(let d=0;d<5;d++)for(let p=0;p<S.periods[d];p++){
-    const byT={},byR={};
+    const byT={},byR={},byX={};
     S.classes.forEach((_,c)=>{
       if(evAt(week,c,d,p))return; const sid=G[key(c,d,p)]; if(!subj(sid))return;
+      if(subj(sid).excl)(byX[sid]=byX[sid]||[]).push(c);
+      const rr=roomFor(sid,c),al=rr&&S.roomSlots[rr];
+      if(al&&Object.keys(al).length){const v=al[d+'-'+p];
+        if(v===undefined)items.push({type:'err',kind:'특별실 시간',label:'특별실 시간',key:'A|'+rr+'|'+c+'|'+d+'|'+p,text:slotName(d,p)+' · '+cn(c)+' '+sname(sid)+': '+rr+' 사용 시간이 아님',cells:[key(c,d,p)]});
+        else if(v!=='all'&&!v.includes(c))items.push({type:'err',kind:'특별실 시간',label:'특별실 시간',key:'A|'+rr+'|'+c+'|'+d+'|'+p,text:slotName(d,p)+' · '+cn(c)+' '+sname(sid)+': '+rr+'은(는) 이 시간에 '+v.map(cn).join(', ')+' 배정',cells:[key(c,d,p)]})}
       const t=teacherFor(sid,c); if(t)(byT[t.id]=byT[t.id]||[]).push(c);
       const r=roomFor(sid,c); if(r)(byR[r]=byR[r]||[]).push(c);
     });
     for(const tid in byT)if(byT[tid].length>1){const cs=byT[tid],t=S.teachers.find(x=>x.id===tid);
       items.push({type:'err',kind:'교사',key:'T|'+tid+'|'+d+'|'+p+'|'+cs,text:slotName(d,p)+' · '+t.name+' 선생님이 '+cs.map(cn).join(', ')+'에 동시에 배정',cells:cs.map(c=>key(c,d,p))})}
+    for(const sid in byX)if(byX[sid].length>1){const cs=byX[sid];
+      items.push({type:'err',kind:'준비물',key:'X|'+sid+'|'+d+'|'+p+'|'+cs,text:slotName(d,p)+' · '+sname(sid)+'을(를) '+cs.map(cn).join(', ')+'이 동시에 (준비물 겹침)',cells:cs.map(c=>key(c,d,p))})}
     for(const r in byR)if(byR[r].length>1){const cs=byR[r];
       items.push({type:'err',kind:'특별실',key:'R|'+r+'|'+d+'|'+p+'|'+cs,text:slotName(d,p)+' · '+r+'을(를) '+cs.map(cn).join(', ')+'이 동시에 사용',cells:cs.map(c=>key(c,d,p))})}
   }
@@ -354,7 +362,7 @@ function applyPaste(txt,target){
     cells.forEach(([k,name])=>{
       let sid='';
       if(name){let s=S.subjects.find(x=>x.name===name);
-        if(!s){s={id:uid('s'),name,hue:(S.subjects.length*47+20)%360,room:'',std:S.classes.map(()=>0)};S.subjects.push(s);made++}
+        if(!s){s={id:uid('s'),name,hue:(S.subjects.length*47+20)%360,room:'',excl:false,std:S.classes.map(()=>0)};S.subjects.push(s);made++}
         sid=s.id}
       setCell(k,sid);
     });
@@ -391,7 +399,7 @@ async function neisFetchWeek(m){
 function neisSubject(name,made){
   let s=S.subjects.find(x=>x.name===name);
   if(!s&&/자율|자치|동아리|진로|봉사|창의적/.test(name))s=S.subjects.find(x=>/^창체$|창의적/.test(x.name));
-  if(!s){s={id:uid('s'),name,hue:(S.subjects.length*47+20)%360,room:'',std:S.classes.map(()=>0)};S.subjects.push(s);made.push(name)}
+  if(!s){s={id:uid('s'),name,hue:(S.subjects.length*47+20)%360,room:'',excl:false,std:S.classes.map(()=>0)};S.subjects.push(s);made.push(name)}
   return s.id;
 }
 function neisApply(rows,m){
@@ -463,7 +471,7 @@ function conflictList(x){
   const it=x.an.items,E=it.filter(i=>i.type==='err'&&i.kind!=='시수'),W=it.filter(i=>i.type==='warn'),H=it.filter(i=>i.kind==='시수');
   let h='<section class="card" id="conf"><div class="row"><h2 class="grow">고칠 곳</h2></div>';
   if(!E.length&&!W.length&&!H.length)return '';
-  h+='<ul class="clist" style="margin-top:8px">'+E.map(i=>'<li><b>['+i.kind+' 중복]</b> '+esc(i.text)+'</li>').join('')+W.map(i=>'<li class="warn"><b>[경고]</b> '+esc(i.text)+'</li>').join('')+'</ul>';
+  h+='<ul class="clist" style="margin-top:8px">'+E.map(i=>'<li><b>['+(i.label||i.kind+' 중복')+']</b> '+esc(i.text)+'</li>').join('')+W.map(i=>'<li class="warn"><b>[경고]</b> '+esc(i.text)+'</li>').join('')+'</ul>';
   if(H.length)h+='<div style="margin-top:8px"><button class="btn sm" data-act="toggleHours">시수가 기준과 다름 '+H.length+'건 '+(U.hoursOpen?'접기':'펼치기')+'</button>'+
     (U.hoursOpen?'<ul class="clist" style="margin-top:6px">'+H.map(i=>'<li>'+esc(i.text)+'</li>').join('')+'</ul>':'')+'</div>';
   return h+'</section>';
@@ -582,15 +590,20 @@ function vTeacher(x){
     DAYS.map((n,d)=>'<button class="btn sm '+(d===d0?'on':'')+'" data-act="absDay" data-i="'+d+'">'+n+(U.week?' '+md(addD(U.week,d)):'')+'</button>').join('')+'</div>'+ab+'</section></div>';
   return h;
 }
+const allRooms=()=>[...new Set([...S.rooms,...S.teachers.map(t=>t.room),...S.subjects.map(s=>s.room)].filter(Boolean))];
+const allocLabel=v=>v===undefined?'':v==='all'?'전체':v.map(c=>S.classes[c]).join('·');
 function vRoom(x){
-  const rooms=[...new Set([...S.rooms,...S.teachers.map(t=>t.room),...S.subjects.map(s=>s.room)].filter(Boolean))];
+  const rooms=allRooms();
   if(!rooms.length)return '<section class="card">등록된 특별실이 없습니다. 설정 탭에서 추가하세요.</section>';
-  return '<div class="grid3">'+rooms.map(r=>{let n=0;
+  return '<section class="card"><h2>특별실 사용 시간</h2><p class="muted small" style="margin:4px 0 0">칸을 누를 때마다 배정이 바뀝니다: 없음 → 전체 → '+esc(S.classes.join(' → '))+' → 없음. 배정을 하나라도 넣은 특별실은 배정된 시간·반에만 쓸 수 있는 것으로 검사하고 교환 추천에도 반영합니다. 하나도 안 넣은 특별실은 시간 제한 없이 겹침만 검사합니다.</p></section>'+
+  '<div class="grid3">'+rooms.map((r,ri)=>{let n=0;const al=S.roomSlots[r]||{},has=Object.keys(al).length>0;
     const tb=weekTable((d,p)=>{const us=[];S.classes.forEach((_,c)=>{const sid=x.G[key(c,d,p)];if(subj(sid)&&roomFor(sid,c)===r&&!evAt(U.week,c,d,p))us.push(c)});
-      n+=us.length;if(!us.length)return '<td><div class="cell empty" style="cursor:default"></div></td>';
-      const sid=x.G[key(us[0],d,p)],t=teacherFor(sid,us[0]);
-      return '<td><div class="cell '+(t?'sp ':'')+(us.length>1?'errc':'')+'" style="--h:'+(t?t.hue:subj(sid).hue)+';cursor:default"><span>'+esc(us.map(c=>S.classes[c]).join(', '))+'</span><small>'+esc(sname(sid))+'</small></div></td>'});
-    return '<section class="card"><h2 style="margin-bottom:8px">'+esc(r)+' <span class="muted small">주 '+n+'시간 사용</span></h2>'+tb+'</section>'}).join('')+'</div>';
+      n+=us.length;const v=al[d+'-'+p],lab=allocLabel(v);
+      const bad=us.length>1||(has&&us.some(c=>v===undefined||(v!=='all'&&!v.includes(c))));
+      const sid=us.length?x.G[key(us[0],d,p)]:'',t=sid&&teacherFor(sid,us[0]);
+      return '<td><div class="cell '+(us.length?(t?'sp ':''):'empty ')+(bad?'errc':'')+'" role="button" tabindex="0" data-act="roomCycle" data-r="'+ri+'" data-s="'+d+'-'+p+'" title="눌러서 배정 바꾸기" style="--h:'+(t?t.hue:sid?subj(sid).hue:0)+(has&&v===undefined&&!us.length?';opacity:.45':'')+'">'+
+        (us.length?'<span>'+esc(us.map(c=>S.classes[c]).join(', '))+' '+esc(sname(sid))+'</span>':'')+'<small>'+(lab?'배정: '+esc(lab):has?'배정 없음':'')+'</small></div></td>'});
+    return '<section class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow">'+esc(r)+' <span class="muted small">주 '+n+'시간 사용 · '+(has?'배정 '+Object.keys(al).length+'칸':'시간 제한 없음')+'</span></h2><button class="btn sm" data-act="roomPasteOpen" data-r="'+ri+'">표 붙여넣기</button>'+(has?'<button class="btn sm danger" data-act="roomClear" data-r="'+ri+'">배정 지우기</button>':'')+'</div>'+tb+'</section>'}).join('')+'</div>';
 }
 function vHours(){
   const r=[semCount(S.sem.s1),semCount(S.sem.s2)],sum=a=>(a||[]).reduce((p,q)=>p+q,0),nc=S.classes.length;
@@ -636,12 +649,12 @@ function vSet(){
   h+='<section class="card"><h2 style="margin-bottom:8px">기본 설정</h2><div class="row"><label class="field">제목<input type="text" id="set-title" data-ch="title" value="'+esc(S.title)+'" style="width:18em"></label>'+
     S.classes.map((c,i)=>'<label class="field">반 이름<input type="text" id="cn'+i+'" data-ch="cname" data-i="'+i+'" value="'+esc(c)+'" style="width:5em"></label>').join('')+'</div>'+
     '<div class="row" style="margin-top:8px"><span>요일별 교시 수</span>'+DAYS.map((d,i)=>'<label class="ck">'+d+' <input type="number" min="1" max="8" id="pr'+i+'" data-ch="periods" data-i="'+i+'" value="'+S.periods[i]+'"></label>').join('')+'</div></section>';
-  h+='<section class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow">과목과 주당 기준시수</h2><button class="btn sm pri" data-act="sAdd">과목 추가</button></div><div class="scroll"><table class="dt" style="min-width:720px"><tr><th>과목 이름</th><th>색</th>'+S.classes.map(c=>'<th>'+esc(c)+' 시수</th>').join('')+'<th>특별실(담임 수업용)</th><th>담당</th><th></th></tr>'+
+  h+='<section class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow">과목과 주당 기준시수</h2><button class="btn sm pri" data-act="sAdd">과목 추가</button></div><div class="scroll"><table class="dt" style="min-width:720px"><tr><th>과목 이름</th><th>색</th>'+S.classes.map(c=>'<th>'+esc(c)+' 시수</th>').join('')+'<th>반끼리 겹침 금지<br>(준비물 공유)</th><th>특별실(담임 수업용)</th><th>담당</th><th></th></tr>'+
     S.subjects.map(s=>{const ts=[...new Set(S.classes.map((_,c)=>teacherFor(s.id,c)).filter(Boolean).map(t=>t.name))];
       return '<tr><td><input type="text" id="sn-'+s.id+'" data-ch="sname" data-id="'+s.id+'" value="'+esc(s.name)+'" style="width:7em"></td><td><i class="sw" style="--h:'+s.hue+'"></i> <input type="range" min="0" max="359" id="sh-'+s.id+'" data-ch="shue" data-id="'+s.id+'" value="'+s.hue+'" style="width:80px" aria-label="색"></td>'+
       S.classes.map((_,c)=>'<td><input type="number" min="0" max="40" id="ss-'+s.id+'-'+c+'" data-ch="sstd" data-id="'+s.id+'" data-i="'+c+'" value="'+(s.std[c]||0)+'"></td>').join('')+
-      '<td>'+roomSel('sr-'+s.id,'sroom',s.room,s.id)+'</td><td class="small">'+(ts.length?esc(ts.join(', ')):'<span class="muted">담임</span>')+'</td><td><button class="btn sm danger" data-act="sDel" data-id="'+s.id+'">삭제</button></td></tr>'}).join('')+
-    '<tr><td><b>합계</b></td><td></td>'+S.classes.map((_,c)=>{const n=S.subjects.reduce((a,s)=>a+(s.std[c]||0),0),sl=S.periods.reduce((a,b)=>a+b,0);return '<td'+(n!==sl?' class="bad"':'')+'>'+n+' / '+sl+'</td>'}).join('')+'<td colspan="3" class="muted small">기준시수 합 / 주간 칸 수</td></tr></table></div></section>';
+      '<td><input type="checkbox" id="sx-'+s.id+'" data-ch="sexcl" data-id="'+s.id+'"'+(s.excl?' checked':'')+' aria-label="'+esc(s.name)+' 반끼리 겹침 금지"></td><td>'+roomSel('sr-'+s.id,'sroom',s.room,s.id)+'</td><td class="small">'+(ts.length?esc(ts.join(', ')):'<span class="muted">담임</span>')+'</td><td><button class="btn sm danger" data-act="sDel" data-id="'+s.id+'">삭제</button></td></tr>'}).join('')+
+    '<tr><td><b>합계</b></td><td></td>'+S.classes.map((_,c)=>{const n=S.subjects.reduce((a,s)=>a+(s.std[c]||0),0),sl=S.periods.reduce((a,b)=>a+b,0);return '<td'+(n!==sl?' class="bad"':'')+'>'+n+' / '+sl+'</td>'}).join('')+'<td colspan="4" class="muted small">기준시수 합 / 주간 칸 수</td></tr></table></div></section>';
   h+='<section class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow">전담교사</h2><button class="btn sm pri" data-act="tAdd">전담교사 추가</button></div><div class="scroll"><table class="dt" style="min-width:760px"><tr><th>이름</th><th>색</th><th>담당 과목</th><th>담당 반</th><th>특별실</th><th></th></tr>'+
     (S.teachers.map(t=>'<tr><td><input type="text" id="tn-'+t.id+'" data-ch="tname" data-id="'+t.id+'" value="'+esc(t.name)+'" style="width:7em"></td><td><i class="sw sp" style="--h:'+t.hue+'"></i> <input type="range" min="0" max="359" id="th-'+t.id+'" data-ch="thue" data-id="'+t.id+'" value="'+t.hue+'" style="width:80px" aria-label="색"></td>'+
       '<td style="text-align:left"><div class="row" style="gap:4px 10px">'+S.subjects.map(s=>'<label class="ck small"><input type="checkbox" id="tsb-'+t.id+'-'+s.id+'" data-ch="tsub" data-id="'+t.id+'" data-sid="'+s.id+'"'+(t.subjects.includes(s.id)?' checked':'')+'> '+esc(s.name)+'</label>').join('')+'</div></td>'+
@@ -675,7 +688,7 @@ function modal(){
   let b='';
   if(m.type==='swap'){const[c,d1,p1]=pk(m.k1),[,d2,p2]=pk(m.k2),G=buildGrid(U.week);
     b='<h2>이렇게 바꾸면 충돌이 생깁니다</h2><p style="margin:0">'+esc(S.classes[c])+' · '+slotName(d1,p1)+' '+esc(sname(G[m.k1]))+' ↔ '+slotName(d2,p2)+' '+esc(sname(G[m.k2]))+'</p>'+
-      '<div><b>새로 생기는 문제</b><ul class="clist" style="margin-top:4px">'+m.added.map(i=>'<li class="'+(i.type==='warn'?'warn':'')+'"><b>['+(i.type==='warn'?'경고':i.kind+' 중복')+']</b> '+esc(i.text)+'</li>').join('')+'</ul></div>'+
+      '<div><b>새로 생기는 문제</b><ul class="clist" style="margin-top:4px">'+m.added.map(i=>'<li class="'+(i.type==='warn'?'warn':'')+'"><b>['+(i.type==='warn'?'경고':i.label||i.kind+' 중복')+']</b> '+esc(i.text)+'</li>').join('')+'</ul></div>'+
       (m.removed.length?'<div><b>해결되는 문제</b><ul class="clist" style="margin-top:4px">'+m.removed.map(i=>'<li class="plus">'+esc(i.text)+'</li>').join('')+'</ul></div>':'')+
       '<div class="row" style="justify-content:flex-end"><button class="btn" data-act="modalClose">취소</button><button class="btn danger" data-act="swapForce">그래도 바꾸기</button></div>';
   }else if(m.type==='confirm'){
@@ -684,6 +697,9 @@ function modal(){
     b='<h2>엑셀 표 붙여넣기</h2><div class="row"><label class="field">넣을 곳<select id="paste-target"><option value="all">학년 전체 (열 = '+esc(S.classes.join(', '))+')</option>'+S.classes.map((c,i)=>'<option value="'+i+'"'+(U.cls===i?' selected':'')+'>'+esc(c)+'만 (열 = 월~금, 행 = 교시)</option>').join('')+'</select></label></div>'+
       '<p class="muted small" style="margin:0">엑셀에서 과목 이름이 든 범위를 복사해 아래에 붙여넣으세요. 학년 전체는 행이 월1교시→금6교시 순서(29행 또는 30행)입니다. 요일·교시·반 제목 줄은 있어도 자동으로 건너뜁니다. 목록에 없는 과목 이름은 새 과목으로 추가됩니다.'+(U.week?' 지금은 <b>'+md(U.week)+' 주</b>에만 적용됩니다.':' 기본 시간표에 적용됩니다.')+'</p>'+
       '<textarea id="paste-txt" rows="9" style="width:100%;font-family:monospace;white-space:pre" placeholder="여기에 붙여넣기 (Ctrl+V)"></textarea><div class="row" style="justify-content:flex-end"><button class="btn" data-act="modalClose">취소</button><button class="btn pri" data-act="pasteApply">입력하기</button></div>';
+  }else if(m.type==='roomPaste'){
+    b='<h2>'+esc(m.room)+' 사용 시간 붙여넣기</h2><p class="muted small" style="margin:0">학교에서 받은 배정표에서 월~금(열) × 교시(행) 범위를 복사해 붙여넣으세요. 칸에 5-1, 1반, 1처럼 반이 적혀 있으면 그 반, 여러 반이면 모두, ○·전체·5학년이면 전체 배정, 빈칸·X는 배정 없음으로 읽습니다. 요일·교시 제목 줄은 건너뜁니다. 이 특별실의 기존 배정은 바뀝니다.</p>'+
+      '<textarea id="rp-txt" rows="8" style="width:100%;font-family:monospace;white-space:pre" placeholder="여기에 붙여넣기 (Ctrl+V)"></textarea><div class="row" style="justify-content:flex-end"><button class="btn" data-act="modalClose">취소</button><button class="btn pri" data-act="roomPasteApply">넣기</button></div>';
   }else if(m.type==='neis'){
     const sc=S.neis;
     b='<h2>나이스에서 시간표 가져오기</h2><p class="muted small" style="margin:0">나이스에 이미 입력된 주의 시간표를 불러옵니다(읽기 전용). 전담교사·특별실 정보는 오지 않으므로 설정 탭의 내용을 그대로 씁니다.</p>'+
@@ -748,6 +764,19 @@ const ACT={
   weekReset(){U.modal=null;mutate('전체','이 주 변경을 모두 되돌림',()=>{delete S.weeks[U.week]})},
   selClose(){U.sel=null;U.edit=false;render()},
   editToggle(){U.edit=!U.edit;render()},
+  roomCycle(e){const r=allRooms()[+e.dataset.r],k=e.dataset.s,cur=(S.roomSlots[r]||{})[k];
+    const seq=[undefined,'all',...S.classes.map((_,i)=>[i])],i=seq.findIndex(v=>JSON.stringify(v)===JSON.stringify(cur)),nx=seq[(i+1)%seq.length];
+    const[d,p]=k.split('-').map(Number);
+    mutate('특별실',r+' '+slotName(d,p)+' 배정 → '+(allocLabel(nx)||'없음'),()=>{const a=S.roomSlots[r]=S.roomSlots[r]||{};if(nx===undefined)delete a[k];else a[k]=nx;if(!Object.keys(a).length)delete S.roomSlots[r]})},
+  roomClear(e){const r=allRooms()[+e.dataset.r];mutate('특별실',r+' 배정 시간 모두 지움',()=>{delete S.roomSlots[r]})},
+  roomPasteOpen(e){U.modal={type:'roomPaste',room:allRooms()[+e.dataset.r]};render();const t=document.getElementById('rp-txt');if(t)t.focus()},
+  roomPasteApply(){const r=U.modal.room,rows=parsePaste(document.getElementById('rp-txt').value),a={};
+    rows.forEach((row,p)=>{for(let d=0;d<5;d++){const v=(row[d]||'').trim();if(p>=S.periods[d]||!v||/^[xX×✕\-–]$/.test(v))continue;
+      let nums=[...v.matchAll(/\d+\s*-\s*(\d+)/g)].map(q=>+q[1]);if(!nums.length&&!/학년/.test(v))nums=(v.match(/\d+/g)||[]).map(Number);
+      const cs=[...new Set(nums.map(n=>S.classes.findIndex((_,i)=>classNo(i)===n)).filter(i=>i>=0))].sort();
+      a[d+'-'+p]=cs.length?cs:'all'}});
+    const n=Object.keys(a).length;if(!n){toast('읽을 수 있는 배정이 없습니다');return}
+    U.modal=null;mutate('특별실',r+' 배정 시간 '+n+'칸 붙여넣기',()=>{S.roomSlots[r]=a});toast(r+' 배정 '+n+'칸을 넣었습니다')},
   pvToggle(){U.pv=!U.pv;render()},
   logToggle(){U.logOpen=!U.logOpen;render()},
   noticeCopy(){const t=document.getElementById('notice-txt');
@@ -765,7 +794,7 @@ const ACT={
   clearAsk(){U.modal={type:'confirm',title:S.sample?'샘플 지우기':'전체 비우기',text:'시간표, 주차별 변경, 행사, 전담교사를 모두 지우고 빈 시간표로 시작합니다. 과목 목록과 기준시수는 남겨 둡니다. (실행 취소로 되돌릴 수 있습니다)',yes:'지우기',act:'clearDo'};render()},
   clearDo(){U.modal=null;U.sel=null;mutate('전체','시간표 비우기',()=>{S.base={};S.weeks={};S.events=[];S.teachers=[];S.ref={};S.sample=false});toast('비웠습니다. 설정 탭에서 전담교사를 넣고 시간표를 입력하세요')},
   sampleAsk(){U.modal={type:'confirm',title:'샘플 다시 넣기',text:'지금 내용을 샘플 데이터로 바꿉니다. (실행 취소로 되돌릴 수 있습니다)',yes:'샘플 넣기',act:'sampleDo'};render()},
-  sampleDo(){U.modal=null;U.sel=null;mutate('전체','샘플 데이터 넣기',()=>{const lg=S.log,ns=S.neis;S=sample();S.log=lg;S.neis=ns})},
+  sampleDo(){U.modal=null;U.sel=null;mutate('전체','샘플 데이터 넣기',()=>{const lg=S.log,ns=S.neis,rs=S.roomSlots;S=sample();S.log=lg;S.neis=ns;S.roomSlots=rs})},
   pasteOpen(){U.modal={type:'paste'};render();const t=document.getElementById('paste-txt');if(t)t.focus()},
   pasteApply(){applyPaste(document.getElementById('paste-txt').value,document.getElementById('paste-target').value)},
   neisOpen(){let k='';try{k=localStorage.getItem(NKEY)||''}catch(e){}
@@ -791,7 +820,7 @@ const ACT={
   exportJSON(){saveFile('5학년시간표.json',JSON.stringify(S,null,1),'application/json')},
   copyText(){const t=document.getElementById('txt-out');const done=()=>toast('복사했습니다');
     try{navigator.clipboard.writeText(t.value).then(done,()=>{t.select();toast('선택했습니다. Ctrl+C로 복사하세요')})}catch(_){t.select();toast('선택했습니다. Ctrl+C로 복사하세요')}},
-  sAdd(){mutate('설정','과목 추가',()=>S.subjects.push({id:uid('s'),name:'새 과목',hue:(S.subjects.length*47+20)%360,room:'',std:S.classes.map(()=>0)}))},
+  sAdd(){mutate('설정','과목 추가',()=>S.subjects.push({id:uid('s'),name:'새 과목',hue:(S.subjects.length*47+20)%360,room:'',excl:false,std:S.classes.map(()=>0)}))},
   sDel(e){const id=e.dataset.id,n=sname(id);mutate('설정','과목 삭제: '+n,()=>{S.subjects=S.subjects.filter(s=>s.id!==id);S.teachers.forEach(t=>t.subjects=t.subjects.filter(q=>q!==id));
     for(const k in S.base)if(S.base[k]===id)delete S.base[k];for(const w in S.weeks)for(const k in S.weeks[w])if(S.weeks[w][k]===id)delete S.weeks[w][k]});toast(n+' 삭제 (실행 취소 가능)')},
   tAdd(){mutate('설정','전담교사 추가',()=>S.teachers.push({id:uid('t'),name:'새 전담',subjects:[],classes:S.classes.map((_,i)=>i),room:'',hue:(S.teachers.length*83+200)%360}))},
@@ -821,6 +850,7 @@ const CH={
   sem(e){if(!okDate(e.value))return;mutate('설정','학기 기간 변경',()=>S.sem[e.dataset.s][e.dataset.f]=e.value)},
   sname(e){const s=subj(e.dataset.id);mutate('설정','과목 이름: '+s.name+' → '+e.value,()=>s.name=e.value.trim()||s.name)},
   shue(e){const s=subj(e.dataset.id);mutate('설정',s.name+' 색 변경',()=>s.hue=+e.value)},
+  sexcl(e){const s=subj(e.dataset.id);mutate('설정',s.name+' 반끼리 겹침 금지 '+(e.checked?'켬':'끔'),()=>s.excl=e.checked)},
   sroom(e){const s=subj(e.dataset.id);mutate('설정',s.name+' 특별실 변경',()=>s.room=e.value)},
   sstd(e){const s=subj(e.dataset.id),c=+e.dataset.i,v=Math.max(0,+e.value||0);mutate('설정',S.classes[c]+' '+s.name+' 기준시수 → '+v,()=>s.std[c]=v)},
   tname(e){const t=S.teachers.find(q=>q.id===e.dataset.id);mutate('설정','전담교사 이름: '+t.name+' → '+e.value,()=>t.name=e.value.trim()||t.name)},
@@ -842,6 +872,7 @@ app.addEventListener('click',ev=>{
 app.addEventListener('change',ev=>{const e=ev.target,f=CH[e.dataset.ch];if(f)setTimeout(()=>f(e),0)});
 app.addEventListener('keydown',ev=>{
   if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches('.cell[data-k]')){ev.preventDefault();onCell(ev.target.dataset.k)}
+  if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches('.cell[data-act]')){ev.preventDefault();ev.target.click()}
   if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches('label[for=imp]')){ev.preventDefault();document.getElementById('imp').click()}
 });
 document.addEventListener('keydown',ev=>{
