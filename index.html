@@ -154,7 +154,7 @@ let undo=[],redo=[],toastT=null,dragK=null;
 // ── 데이터 모델 ──
 function blank(){return {v:1,title:'2027학년도 5학년 시간표',classes:['1반','2반','3반','4반'],periods:[6,6,5,6,6],
   subjects:[],teachers:[],rooms:['영어실','과학실','강당/운동장'],base:{},weeks:{},events:[],
-  sem:{s1:{start:'2027-03-02',end:'2027-07-23'},s2:{start:'2027-08-23',end:'2027-12-31'}},log:[],sample:false}}
+  sem:{s1:{start:'2027-03-02',end:'2027-07-23'},s2:{start:'2027-08-23',end:'2027-12-31'}},log:[],sample:false,neis:null}}
 function sample(){
   const d=blank(); d.sample=true;
   const subs=[['국어',5,40],['수학',4,212],['사회',3,24],['과학',3,150],['영어',3,268],['체육',3,2],['음악',2,322],['미술',2,62],['실과',2,96],['도덕',1,184],['창체',1,240]];
@@ -185,6 +185,7 @@ function normalize(d){
   o.teachers=(o.teachers||[]).map(t=>({id:String(t.id),name:String(t.name||''),subjects:(t.subjects||[]).map(String),classes:(t.classes||[]).map(Number),room:String(t.room||''),hue:+t.hue||0}));
   o.rooms=(o.rooms||[]).map(String); o.base=o.base||{}; o.weeks=o.weeks||{}; o.events=o.events||[]; o.log=o.log||[];
   o.sem=Object.assign(b.sem,o.sem||{});
+  o.neis=o.neis&&o.neis.code?{office:String(o.neis.office),code:String(o.neis.code),name:String(o.neis.name||''),grade:String(o.neis.grade||'5')}:null;
   return o;
 }
 const key=(c,d,p)=>c+'-'+d+'-'+p;
@@ -359,6 +360,58 @@ function applyPaste(txt,target){
   U.modal=null;render();
   toast(cells.length+'칸 입력'+(made?' · 새 과목 '+made+'개 추가(설정에서 기준시수를 넣어 주세요)':''));
 }
+// ── 나이스 가져오기 ──
+const NEIS='https://open.neis.go.kr/hub/', NKEY='timetable5-neiskey';
+const neisURL=(ep,params)=>NEIS+ep+'?'+new URLSearchParams(Object.assign({Type:'json'},params));
+function neisParse(ep,d){
+  if(!d||!d[ep]){const r=d&&d.RESULT;if(r&&r.CODE==='INFO-200')return {rows:[],total:0};throw new Error(r?r.MESSAGE:'나이스 응답을 읽을 수 없습니다')}
+  return {rows:d[ep][1].row||[],total:d[ep][0].head[0].list_total_count};
+}
+async function neisGet(ep,params){
+  let r;try{r=await fetch(neisURL(ep,params))}catch(e){const x=new Error('blocked');x.blocked=true;throw x}
+  return neisParse(ep,await r.json());
+}
+const classNo=i=>parseInt(S.classes[i],10)||i+1;
+function neisParams(m){return {ATPT_OFCDC_SC_CODE:S.neis.office,SD_SCHUL_CODE:S.neis.code,GRADE:m.grade,TI_FROM_YMD:m.week.replace(/-/g,''),TI_TO_YMD:addD(m.week,4).replace(/-/g,'')}}
+async function neisFetchWeek(m){
+  const base=neisParams(m);
+  if(m.key)return (await neisGet('elsTimetable',Object.assign({KEY:m.key,pSize:1000},base))).rows;
+  // 인증키가 없으면 한 번에 5건만 내려오므로 반·날짜별로 나눠 받는다
+  const jobs=[];
+  S.classes.forEach((_,c)=>{for(let d=0;d<5;d++)jobs.push((async()=>{
+    const q={ATPT_OFCDC_SC_CODE:base.ATPT_OFCDC_SC_CODE,SD_SCHUL_CODE:base.SD_SCHUL_CODE,GRADE:m.grade,CLASS_NM:classNo(c),ALL_TI_YMD:addD(m.week,d).replace(/-/g,''),pSize:5};
+    const r=await neisGet('elsTimetable',q);let rows=r.rows;
+    if(r.total>rows.length){const have=new Set(rows.map(x=>+x.PERIO));
+      for(let p=1;p<=S.periods[d];p++)if(!have.has(p))rows=rows.concat((await neisGet('elsTimetable',Object.assign({PERIO:p},q))).rows)}
+    return rows})())});
+  return (await Promise.all(jobs)).flat();
+}
+function neisSubject(name,made){
+  let s=S.subjects.find(x=>x.name===name);
+  if(!s&&/자율|자치|동아리|진로|봉사|창의적/.test(name))s=S.subjects.find(x=>/^창체$|창의적/.test(x.name));
+  if(!s){s={id:uid('s'),name,hue:(S.subjects.length*47+20)%360,room:'',std:S.classes.map(()=>0)};S.subjects.push(s);made.push(name)}
+  return s.id;
+}
+function neisApply(rows,m){
+  const cells=[];
+  rows.forEach(r=>{
+    const y=String(r.ALL_TI_YMD||''),iso=y.slice(0,4)+'-'+y.slice(4,6)+'-'+y.slice(6,8),name=String(r.ITRT_CNTNT||'').trim();
+    if(!okDate(iso)||monOf(iso)!==m.week||!name||String(r.GRADE)!==String(m.grade))return;
+    const d=dow(iso),p=+r.PERIO-1,c=S.classes.findIndex((_,i)=>classNo(i)===parseInt(r.CLASS_NM,10));
+    if(c<0||d>4||!(p>=0&&p<S.periods[d]))return;
+    cells.push([key(c,d,p),name]);
+  });
+  if(!cells.length){m.msg='그 주('+md(m.week)+'~)에는 나이스에 입력된 '+m.grade+'학년 시간표가 없습니다. 날짜·학년·반 이름(1반, 2반…)을 확인하세요.';m.busy='';render();return}
+  const made=[];
+  U.week=m.target==='week'?m.week:null;U.sel=null;U.modal=null;U.tab='grade';
+  mutate('전체','나이스에서 '+md(m.week)+' 주 시간표 '+cells.length+'칸 가져오기',()=>cells.forEach(([k,name])=>setCell(k,neisSubject(name,made))));
+  toast(cells.length+'칸을 '+(m.target==='week'?md(m.week)+' 주에':'기본 시간표로')+' 가져왔습니다'+(made.length?' · 새 과목: '+made.join(', '):''));
+}
+function neisSync(){const m=U.modal,g=id=>document.getElementById(id);if(!m||m.type!=='neis'||!g('ns-q'))return;
+  m.q=g('ns-q').value.trim();m.grade=g('ns-grade').value||'5';m.key=g('ns-key').value.trim();m.target=g('ns-target').value;
+  const dt=g('ns-date').value;m.date=dt;m.week=okDate(dt)?monOf(dt):'';m.paste=g('ns-paste')?g('ns-paste').value:'';
+  try{localStorage.setItem(NKEY,m.key)}catch(e){}}
+function neisBlocked(m,ep,params){m.busy='';m.manual={ep,url:neisURL(ep,params)};m.msg='';render()}
 // ── 내보내기 ──
 const csvq=x=>'"'+String(x).replace(/"/g,'""')+'"';
 function gradeCSV(){
@@ -556,7 +609,7 @@ function vSet(){
     '</table></div><p class="muted small" style="margin:8px 0 0">전담교사가 맡은 과목·반의 수업만 전담 수업(진한 색)으로 계산합니다. 외부강사도 과목을 만들고 여기에 등록하면 겹침을 함께 검사합니다.</p></section>';
   h+='<section class="card"><h2 style="margin-bottom:8px">특별실</h2><div class="row">'+S.rooms.map((r,i)=>'<span class="pill mut">'+esc(r)+' <button class="btn sm" data-act="rDel" data-i="'+i+'" aria-label="'+esc(r)+' 삭제" style="border:0;padding:0 4px">✕</button></span>').join('')+
     '<input type="text" id="room-new" placeholder="새 특별실 이름" style="width:10em"><button class="btn sm" data-act="rAdd">추가</button></div></section>';
-  h+='<section class="card"><h2 style="margin-bottom:8px">입력·저장</h2><div class="row"><button class="btn pri" data-act="pasteOpen">엑셀 표 붙여넣기</button><button class="btn" data-act="exportJSON">JSON 내보내기</button><label class="btn" for="imp" tabindex="0">JSON 가져오기</label><input type="file" id="imp" accept=".json,application/json" data-ch="import" hidden>'+
+  h+='<section class="card"><h2 style="margin-bottom:8px">입력·저장</h2><div class="row"><button class="btn pri" data-act="pasteOpen">엑셀 표 붙여넣기</button><button class="btn pri" data-act="neisOpen">나이스에서 가져오기</button><button class="btn" data-act="exportJSON">JSON 내보내기</button><label class="btn" for="imp" tabindex="0">JSON 가져오기</label><input type="file" id="imp" accept=".json,application/json" data-ch="import" hidden>'+
     '<button class="btn danger" data-act="clearAsk">'+(S.sample?'샘플 지우기':'전체 비우기')+'</button><button class="btn" data-act="sampleAsk">샘플 다시 넣기</button></div>'+
     '<p class="muted small" style="margin:8px 0 0">'+(U.saveStat==='ok'?'바꿀 때마다 이 브라우저에 자동 저장됩니다. 다른 컴퓨터로 옮기거나 백업하려면 JSON 내보내기를 쓰세요.':'<span class="bad">이 브라우저에서는 자동 저장이 되지 않습니다. 작업 후 반드시 JSON 내보내기로 저장하세요.</span>')+'</p>'+
     '<p class="muted small" style="margin:4px 0 0">개인정보: 이 앱은 반·과목·교사·특별실 정보만 다룹니다. 학생 이름 등 개인정보를 넣는 칸은 없습니다.</p></section>';
@@ -602,6 +655,21 @@ function modal(){
     b='<h2>엑셀 표 붙여넣기</h2><div class="row"><label class="field">넣을 곳<select id="paste-target"><option value="all">학년 전체 (열 = '+esc(S.classes.join(', '))+')</option>'+S.classes.map((c,i)=>'<option value="'+i+'"'+(U.tab==='class'&&U.cls===i?' selected':'')+'>'+esc(c)+'만 (열 = 월~금, 행 = 교시)</option>').join('')+'</select></label></div>'+
       '<p class="muted small" style="margin:0">엑셀에서 과목 이름이 든 범위를 복사해 아래에 붙여넣으세요. 학년 전체는 행이 월1교시→금6교시 순서(29행 또는 30행)입니다. 요일·교시·반 제목 줄은 있어도 자동으로 건너뜁니다. 목록에 없는 과목 이름은 새 과목으로 추가됩니다.'+(U.week?' 지금은 <b>'+md(U.week)+' 주</b>에만 적용됩니다.':' 기본 시간표에 적용됩니다.')+'</p>'+
       '<textarea id="paste-txt" rows="9" style="width:100%;font-family:monospace;white-space:pre" placeholder="여기에 붙여넣기 (Ctrl+V)"></textarea><div class="row" style="justify-content:flex-end"><button class="btn" data-act="modalClose">취소</button><button class="btn pri" data-act="pasteApply">입력하기</button></div>';
+  }else if(m.type==='neis'){
+    const sc=S.neis;
+    b='<h2>나이스에서 시간표 가져오기</h2><p class="muted small" style="margin:0">나이스에 이미 입력된 주의 시간표를 불러옵니다(읽기 전용). 전담교사·특별실 정보는 오지 않으므로 설정 탭의 내용을 그대로 씁니다.</p>'+
+      '<div class="row"><label class="field grow">학교 이름<input type="text" id="ns-q" value="'+esc(m.q||'')+'" placeholder="예: 신용산초" style="width:100%"></label><button class="btn" data-act="neisSearch" style="align-self:flex-end">학교 찾기</button></div>'+
+      (m.results?'<div class="row">'+(m.results.length?m.results.map((r,i)=>'<button class="btn sm" data-act="neisPick" data-i="'+i+'">'+esc(r.SCHUL_NM)+' <span class="muted">'+esc(r.ATPT_OFCDC_SC_NM||'')+'</span></button>').join(''):'<span class="muted small">찾는 학교가 없습니다.</span>')+'</div>':'')+
+      '<div>선택한 학교: <b>'+(sc?esc(sc.name):'없음')+'</b></div>'+
+      '<div class="row"><label class="field">학년<input type="number" id="ns-grade" min="1" max="6" value="'+esc(m.grade)+'"></label><label class="field">가져올 주(그 주의 아무 날짜)<input type="date" id="ns-date" value="'+esc(m.date||'')+'"></label>'+
+      '<label class="field">넣을 곳<select id="ns-target"><option value="base"'+(m.target==='base'?' selected':'')+'>기본 시간표로</option><option value="week"'+(m.target==='week'?' selected':'')+'>그 주의 변경으로만</option></select></label></div>'+
+      '<label class="field">인증키 (선택)<input type="text" id="ns-key" value="'+esc(m.key||'')+'" placeholder="없어도 됩니다. 있으면 한 번에 빠르게 받습니다" style="width:100%"></label>'+
+      '<p class="muted small" style="margin:0">인증키는 나이스 교육정보 개방 포털(open.neis.go.kr)에서 무료로 받습니다. 이 브라우저에만 저장하고 JSON 내보내기에는 넣지 않습니다. 반은 반 이름의 숫자(1반→1)로 맞춥니다.</p>'+
+      (m.manual?'<div class="card" style="background:var(--soft)"><b>이 화면에서는 나이스에 직접 연결할 수 없습니다.</b><p class="small" style="margin:4px 0">Claude 화면 안에서는 외부 연결이 막혀 있습니다. 아래 링크를 새 탭에서 열고, 열린 화면의 글자를 전부 복사해(Ctrl+A, Ctrl+C) 아래 칸에 붙여넣으세요.'+(m.manual.ep==='elsTimetable'&&!m.key?' <b class="bad">이 방법으로 시간표를 받으려면 인증키가 필요합니다(없으면 5건만 나옵니다).</b>':'')+' index.html 파일을 브라우저에서 직접 열면 이 단계 없이 바로 가져옵니다.</p>'+
+        '<p style="margin:4px 0"><a href="'+esc(m.manual.url)+'" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">'+(m.manual.ep==='schoolInfo'?'학교 찾기 결과 열기':'시간표 데이터 열기')+'</a></p>'+
+        '<textarea id="ns-paste" rows="4" style="width:100%;font-family:monospace" placeholder="열린 화면 내용을 여기에 붙여넣기"></textarea><div class="row" style="margin-top:6px"><button class="btn pri" data-act="neisPaste">붙여넣은 내용 사용</button></div></div>':'')+
+      (m.msg?'<p class="bad" style="margin:0">'+esc(m.msg)+'</p>':'')+(m.busy?'<p style="margin:0">'+esc(m.busy)+'</p>':'')+
+      '<div class="row" style="justify-content:flex-end"><button class="btn" data-act="modalClose">닫기</button><button class="btn pri" data-act="neisGo"'+(m.busy?' disabled':'')+'>가져오기</button></div>';
   }else if(m.type==='text'){
     b='<h2>'+esc(m.title)+'</h2><p class="muted small" style="margin:0">'+esc(m.note)+'</p><textarea id="txt-out" rows="10" readonly style="width:100%;font-family:monospace">'+esc(m.text)+'</textarea><div class="row" style="justify-content:flex-end"><button class="btn pri" data-act="copyText">복사</button><button class="btn" data-act="modalClose">닫기</button></div>';
   }
@@ -664,9 +732,29 @@ const ACT={
   clearAsk(){U.modal={type:'confirm',title:S.sample?'샘플 지우기':'전체 비우기',text:'시간표, 주차별 변경, 행사, 전담교사를 모두 지우고 빈 시간표로 시작합니다. 과목 목록과 기준시수는 남겨 둡니다. (실행 취소로 되돌릴 수 있습니다)',yes:'지우기',act:'clearDo'};render()},
   clearDo(){U.modal=null;U.sel=null;mutate('전체','시간표 비우기',()=>{S.base={};S.weeks={};S.events=[];S.teachers=[];S.sample=false});toast('비웠습니다. 설정 탭에서 전담교사를 넣고 시간표를 입력하세요')},
   sampleAsk(){U.modal={type:'confirm',title:'샘플 다시 넣기',text:'지금 내용을 샘플 데이터로 바꿉니다. (실행 취소로 되돌릴 수 있습니다)',yes:'샘플 넣기',act:'sampleDo'};render()},
-  sampleDo(){U.modal=null;U.sel=null;mutate('전체','샘플 데이터 넣기',()=>{const lg=S.log;S=sample();S.log=lg})},
+  sampleDo(){U.modal=null;U.sel=null;mutate('전체','샘플 데이터 넣기',()=>{const lg=S.log,ns=S.neis;S=sample();S.log=lg;S.neis=ns})},
   pasteOpen(){U.modal={type:'paste'};render();const t=document.getElementById('paste-txt');if(t)t.focus()},
   pasteApply(){applyPaste(document.getElementById('paste-txt').value,document.getElementById('paste-target').value)},
+  neisOpen(){let k='';try{k=localStorage.getItem(NKEY)||''}catch(e){}
+    const dt=U.week||fd(new Date());U.modal={type:'neis',q:S.neis?S.neis.name:'',grade:S.neis&&S.neis.grade||'5',date:dt,week:monOf(dt),target:U.week?'week':'base',key:k,results:null,msg:'',busy:'',manual:null};render()},
+  async neisSearch(){neisSync();const m=U.modal;if(!m.q){m.msg='학교 이름을 넣어 주세요';render();return}
+    m.msg='';m.manual=null;m.busy='학교를 찾는 중…';render();const prm={SCHUL_NM:m.q,pSize:5};
+    try{m.results=(await neisGet('schoolInfo',prm)).rows;m.busy='';if(U.modal===m)render()}
+    catch(e){if(U.modal!==m)return;if(e.blocked)neisBlocked(m,'schoolInfo',prm);else{m.busy='';m.msg=e.message;render()}}},
+  neisPick(e){neisSync();const m=U.modal,r=m.results[+e.dataset.i];S.neis={office:r.ATPT_OFCDC_SC_CODE,code:r.SD_SCHUL_CODE,name:r.SCHUL_NM,grade:m.grade};m.results=null;m.manual=null;save();render()},
+  async neisGo(){neisSync();const m=U.modal;
+    if(!S.neis){m.msg='먼저 학교를 찾아 선택하세요';render();return}
+    if(!m.week){m.msg='가져올 주의 날짜를 고르세요';render();return}
+    S.neis.grade=m.grade;m.msg='';m.manual=null;m.busy='나이스에서 받는 중…';render();
+    try{const rows=await neisFetchWeek(m);if(U.modal===m)neisApply(rows,m)}
+    catch(e){if(U.modal!==m)return;if(e.blocked)neisBlocked(m,'elsTimetable',Object.assign(m.key?{KEY:m.key}:{},{pSize:1000},neisParams(m)));else{m.busy='';m.msg=e.message;render()}}},
+  neisPaste(){neisSync();const m=U.modal;let d;
+    try{d=JSON.parse(m.paste)}catch(e){m.msg='붙여넣은 내용이 나이스 데이터가 아닙니다. 화면 전체를 복사했는지 확인하세요.';render();return}
+    try{
+      if(d.schoolInfo){m.results=neisParse('schoolInfo',d).rows;m.manual=null;m.msg='';render()}
+      else if(d.elsTimetable){if(!S.neis){m.msg='먼저 학교를 선택하세요';render();return}neisApply(neisParse('elsTimetable',d).rows,m)}
+      else{neisParse('x',d)}
+    }catch(e){m.msg=e.message;render()}},
   exportJSON(){saveFile('5학년시간표.json',JSON.stringify(S,null,1),'application/json')},
   copyText(){const t=document.getElementById('txt-out');const done=()=>toast('복사했습니다');
     try{navigator.clipboard.writeText(t.value).then(done,()=>{t.select();toast('선택했습니다. Ctrl+C로 복사하세요')})}catch(_){t.select();toast('선택했습니다. Ctrl+C로 복사하세요')}},
