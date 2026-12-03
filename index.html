@@ -96,10 +96,10 @@ main{padding-top:14px;display:flex;flex-direction:column;gap:18px}
 .clist li.warn{border-left-color:var(--warn)}
 .clist li.plus{border-left-color:var(--ok)}
 .clist b{font-weight:700}
-.insp{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));width:min(360px,calc(100vw - 32px));z-index:30;background:var(--panel);border:2px solid var(--accent);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;box-shadow:0 8px 28px rgb(0 0 0 / .25);max-height:70vh;overflow:auto}
+.insp{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom,0px));width:min(600px,calc(100vw - 32px));z-index:30;background:var(--panel);border:2px solid var(--accent);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;box-shadow:0 8px 28px rgb(0 0 0 / .25);max-height:70vh;overflow:auto}
 .ovl{position:fixed;inset:0;background:rgb(0 0 0 / .45);z-index:40;display:flex;align-items:center;justify-content:center;padding:16px}
 .dlg{background:var(--panel);border-radius:12px;padding:18px;width:min(620px,100%);max-height:88vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));background:var(--fg);color:var(--bg);padding:8px 16px;border-radius:99px;z-index:50;font-weight:500;max-width:calc(100vw - 32px)}
+.toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(64px + env(safe-area-inset-top,0px));background:var(--fg);color:var(--bg);padding:8px 16px;border-radius:99px;z-index:50;font-weight:500;max-width:calc(100vw - 32px)}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px}
 .cal .hd{text-align:center;font-size:.85rem;color:var(--muted)}
 .cal button{min-height:3.4em;border:1px solid var(--line);background:var(--panel);border-radius:6px;cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;padding:2px 5px;font-size:.85rem;overflow:hidden;text-align:left}
@@ -147,14 +147,14 @@ const md=s=>{const a=s.split('-');return +a[1]+'/'+ +a[2]};
 const okDate=s=>/^\d{4}-\d{2}-\d{2}$/.test(s||'');
 
 let S=null;                       // 저장되는 데이터
-let U={tab:'grade',cls:0,tch:null,week:null,sel:null,rec:true,pick:false,layout:'wide',modal:null,
+let U={tab:'tt',cls:-1,tch:null,week:null,sel:null,edit:false,pv:false,layout:'wide',modal:null,
        absDay:0,calYM:'2027-03',evStart:'',printKind:'class',toast:'',saveStat:'ok',logOpen:false,hoursOpen:false};
 let undo=[],redo=[],toastT=null,dragK=null;
 
 // ── 데이터 모델 ──
 function blank(){return {v:1,title:'2027학년도 5학년 시간표',classes:['1반','2반','3반','4반'],periods:[6,6,5,6,6],
   subjects:[],teachers:[],rooms:['영어실','과학실','강당/운동장'],base:{},weeks:{},events:[],
-  sem:{s1:{start:'2027-03-02',end:'2027-07-23'},s2:{start:'2027-08-23',end:'2027-12-31'}},log:[],sample:false,neis:null}}
+  sem:{s1:{start:'2027-03-02',end:'2027-07-23'},s2:{start:'2027-08-23',end:'2027-12-31'}},log:[],sample:false,neis:null,ref:null}}
 function sample(){
   const d=blank(); d.sample=true;
   const subs=[['국어',5,40],['수학',4,212],['사회',3,24],['과학',3,150],['영어',3,268],['체육',3,2],['음악',2,322],['미술',2,62],['실과',2,96],['도덕',1,184],['창체',1,240]];
@@ -174,6 +174,7 @@ function sample(){
   d.events=[{id:'e1',name:'현장체험학습',kind:'행사',start:'2027-04-23',end:'2027-04-23',classes:[0,1,2,3],periods:[]},
             {id:'e2',name:'운동회',kind:'행사',start:'2027-05-04',end:'2027-05-04',classes:[0,1,2,3],periods:[]},
             {id:'e3',name:'어린이날',kind:'휴업',start:'2027-05-05',end:'2027-05-05',classes:[0,1,2,3],periods:[]}];
+  d.ref=Object.assign({},d.base);
   return d;
 }
 function normalize(d){
@@ -185,6 +186,7 @@ function normalize(d){
   o.teachers=(o.teachers||[]).map(t=>({id:String(t.id),name:String(t.name||''),subjects:(t.subjects||[]).map(String),classes:(t.classes||[]).map(Number),room:String(t.room||''),hue:+t.hue||0}));
   o.rooms=(o.rooms||[]).map(String); o.base=o.base||{}; o.weeks=o.weeks||{}; o.events=o.events||[]; o.log=o.log||[];
   o.sem=Object.assign(b.sem,o.sem||{});
+  if(!o.ref||typeof o.ref!=='object')o.ref=Object.assign({},o.base);
   o.neis=o.neis&&o.neis.code?{office:String(o.neis.office),code:String(o.neis.code),name:String(o.neis.name||''),grade:String(o.neis.grade||'5')}:null;
   return o;
 }
@@ -317,7 +319,7 @@ function trySwap(k1,k2){
   if(c1!==c2){toast('같은 반 안에서만 맞바꿀 수 있습니다');return}
   if(evAt(U.week,...pk(k1))||evAt(U.week,...pk(k2))){toast('행사로 빠진 칸은 바꿀 수 없습니다');return}
   const pv=swapPreview(k1,k2);
-  if(!pv.added.length){U.pick=false;U.sel=null;doSwap(k1,k2);return}
+  if(!pv.added.length){U.sel=null;doSwap(k1,k2);return}
   U.modal={type:'swap',k1,k2,added:pv.added,removed:pv.removed};render();
 }
 function toast(t){U.toast=t;clearTimeout(toastT);toastT=setTimeout(()=>{U.toast='';const e=document.querySelector('.toast');if(e)e.remove()},3200);
@@ -403,7 +405,7 @@ function neisApply(rows,m){
   });
   if(!cells.length){m.msg='그 주('+md(m.week)+'~)에는 나이스에 입력된 '+m.grade+'학년 시간표가 없습니다. 날짜·학년·반 이름(1반, 2반…)을 확인하세요.';m.busy='';render();return}
   const made=[];
-  U.week=m.target==='week'?m.week:null;U.sel=null;U.modal=null;U.tab='grade';
+  U.week=m.target==='week'?m.week:null;U.sel=null;U.modal=null;U.tab='tt';
   mutate('전체','나이스에서 '+md(m.week)+' 주 시간표 '+cells.length+'칸 가져오기',()=>cells.forEach(([k,name])=>setCell(k,neisSubject(name,made))));
   toast(cells.length+'칸을 '+(m.target==='week'?md(m.week)+' 주에':'기본 시간표로')+' 가져왔습니다'+(made.length?' · 새 과목: '+made.join(', '):''));
 }
@@ -459,8 +461,8 @@ function cellHTML(c,d,p,x,big){
 }
 function conflictList(x){
   const it=x.an.items,E=it.filter(i=>i.type==='err'&&i.kind!=='시수'),W=it.filter(i=>i.type==='warn'),H=it.filter(i=>i.kind==='시수');
-  let h='<section class="card" id="conf"><div class="row"><h2 class="grow">충돌 검사</h2><span class="muted small">입력할 때마다 자동으로 다시 검사합니다</span></div>';
-  if(!E.length&&!W.length&&!H.length)return h+'<p style="margin:8px 0 0;color:var(--ok);font-weight:700">충돌이 없습니다.</p></section>';
+  let h='<section class="card" id="conf"><div class="row"><h2 class="grow">고칠 곳</h2></div>';
+  if(!E.length&&!W.length&&!H.length)return '';
   h+='<ul class="clist" style="margin-top:8px">'+E.map(i=>'<li><b>['+i.kind+' 중복]</b> '+esc(i.text)+'</li>').join('')+W.map(i=>'<li class="warn"><b>[경고]</b> '+esc(i.text)+'</li>').join('')+'</ul>';
   if(H.length)h+='<div style="margin-top:8px"><button class="btn sm" data-act="toggleHours">시수가 기준과 다름 '+H.length+'건 '+(U.hoursOpen?'접기':'펼치기')+'</button>'+
     (U.hoursOpen?'<ul class="clist" style="margin-top:6px">'+H.map(i=>'<li>'+esc(i.text)+'</li>').join('')+'</ul>':'')+'</div>';
@@ -468,13 +470,11 @@ function conflictList(x){
 }
 function legend(){
   return '<div class="row small">'+S.teachers.map(t=>'<span><i class="sw sp" style="--h:'+t.hue+'"></i> '+esc(t.name)+'</span>').join('')+
-    '<span class="muted">진한 색 = 전담 · 빨간 테두리 = 충돌 · 주황 테두리 = 경고'+(U.week?' · 주황 점 = 이 주만 변경 · 회색 = 행사':'')+'</span></div>';
+    '<span class="muted">빨간 테두리 = 충돌'+(U.week?' · 주황 점 = 이 주만 바뀐 칸 · 회색 = 행사':'')+'</span></div>';
 }
 function dayLabel(d){return DAYS[d]+(U.week?' <span class="muted small">'+md(addD(U.week,d))+'</span>':'')}
 function vGrade(x){
-  let h='<section class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow">학년 전체</h2>'+
-    '<button class="btn sm '+(U.layout==='wide'?'on':'')+'" data-act="layout" data-v="wide">요일 가로 배열</button>'+
-    '<button class="btn sm '+(U.layout==='tall'?'on':'')+'" data-act="layout" data-v="tall">세로 긴 표</button></div>';
+  let h='<section class="card">';
   if(U.layout==='wide'){
     h+='<div class="days">';
     for(let d=0;d<5;d++){
@@ -491,8 +491,45 @@ function vGrade(x){
       S.classes.forEach((_,c)=>h+=cellHTML(c,d,p,x));h+='</tr>'}
     h+='</table></div>';
   }
-  h+='<div style="margin-top:10px">'+legend()+'</div><p class="muted small" style="margin:6px 0 0">칸을 끌어 같은 반의 다른 칸에 놓으면 맞바꿉니다. 칸을 누르면 과목 입력과 교환 추천이 열립니다.</p></section>';
-  return h+conflictList(x);
+  return h+'<div class="row" style="margin-top:10px"><div class="grow">'+legend()+'</div><button class="btn sm" data-act="layout" data-v="'+(U.layout==='wide'?'tall':'wide')+'">'+(U.layout==='wide'?'세로 표로 보기':'가로로 보기')+'</button></div></section>';
+}
+function vTT(x){
+  let h='';
+  if(S.sample)h+='<div class="modebanner row"><span class="grow">연습용 샘플 데이터입니다. 실제 시간표는 샘플을 지우고 넣으세요.</span><button class="btn sm danger" data-act="clearAsk">샘플 지우기</button></div>';
+  if(U.week){const n=S.weeks[U.week]?Object.keys(S.weeks[U.week]).length:0;
+    h+='<div class="modebanner row"><span class="grow"><b>'+md(U.week)+'~'+md(addD(U.week,4))+' 주만</b> 바꾸는 중 · 기본 시간표와 다른 칸 '+n+'개</span>'+(n?'<button class="btn sm" data-act="tab" data-v="out">안내문 만들기</button><button class="btn sm danger" data-act="weekResetAsk">이 주 되돌리기</button>':'')+'</div>'}
+  h+='<div class="row"><button class="btn '+(U.cls<0?'on':'')+'" data-act="cls" data-i="-1">전체</button>'+S.classes.map((n,i)=>'<button class="btn '+(i===U.cls?'on':'')+'" data-act="cls" data-i="'+i+'">'+esc(n)+'</button>').join('')+
+    '<span class="grow"></span><span class="muted small">칸을 누르고 → 같은 반의 초록 칸을 누르면 맞바꿉니다 (끌어다 놓아도 됩니다)</span></div>';
+  return h+(U.cls<0?vGrade(x):vClass(x))+conflictList(x);
+}
+function noticeText(){
+  const G=buildGrid(U.week),ch=[],nm=id=>subj(id)?subj(id).name:'빈 시간';
+  S.classes.forEach((_,c)=>{for(let d=0;d<5;d++)for(let p=0;p<S.periods[d];p++){const k=key(c,d,p),o=(U.week?S.base[k]:S.ref[k])||'',n=G[k];if(o!==n)ch.push({c,d,p,o,n})}});
+  if(!ch.length)return {n:0,text:''};
+  const sl=q=>DAYS[q.d]+(U.week?'('+md(addD(U.week,q.d))+')':'')+' '+(q.p+1)+'교시';
+  const L=['['+S.title+' 변경 안내] '+(U.week?md(U.week)+'~'+md(addD(U.week,4))+' 주':'기본 시간표')];
+  S.classes.forEach((cn,c)=>{const list=ch.filter(q=>q.c===c);if(!list.length)return;L.push('','■ '+cn);const used=new Set;
+    list.forEach((a,i)=>{if(used.has(i))return;const j=list.findIndex((b,jj)=>jj>i&&!used.has(jj)&&b.o===a.n&&b.n===a.o);
+      if(j>=0){used.add(j);L.push(' · '+sl(a)+' '+nm(a.o)+' ↔ '+sl(list[j])+' '+nm(list[j].o)+' 서로 바꿈')}
+      else L.push(' · '+sl(a)+': '+nm(a.o)+' → '+nm(a.n))})});
+  S.teachers.forEach(t=>{const rows=[];
+    S.classes.forEach((cn,c)=>{const lost=ch.filter(q=>q.c===c&&teacherFor(q.o,c)===t&&teacherFor(q.n,c)!==t),got=ch.filter(q=>q.c===c&&teacherFor(q.n,c)===t&&teacherFor(q.o,c)!==t);
+      for(let i=0;i<Math.max(lost.length,got.length);i++)rows.push(' · '+cn+': '+(lost[i]&&got[i]?sl(lost[i])+' → '+sl(got[i]):lost[i]?sl(lost[i])+' 수업 없음':sl(got[i])+' 수업 추가'))});
+    if(rows.length)L.push('','■ '+t.name+' 선생님',...rows)});
+  if(U.week){const evs=S.events.filter(e=>e.start<=addD(U.week,4)&&e.end>=U.week);
+    if(evs.length)L.push('','■ 이 주 행사',...evs.map(e=>' · '+md(e.start)+(e.end!==e.start?'~'+md(e.end):'')+' '+e.name+' ('+(e.classes.length===S.classes.length?'전체':e.classes.map(c=>S.classes[c]).join(', '))+(e.periods.length?', '+e.periods.map(p=>p+1).join('·')+'교시':'')+')'))}
+  return {n:ch.length,text:L.join('\n')};
+}
+function vOut(){
+  const nt=noticeText(),scope=U.week?md(U.week)+'~'+md(addD(U.week,4))+' 주':'기본 시간표';
+  let h='<section class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow">변경 안내문 <span class="muted small">'+scope+' · 바뀐 칸 '+nt.n+'개</span></h2>'+(nt.n?'<button class="btn pri" data-act="noticeCopy">복사</button>':'')+'</div>'+
+    (nt.n?'<textarea id="notice-txt" readonly rows="'+Math.min(18,nt.text.split('\n').length+1)+'" style="width:100%">'+esc(nt.text)+'</textarea>':'<p class="muted" style="margin:0">'+(U.week?'이 주는 기본 시간표와 같습니다.':'지난 안내 이후 기본 시간표에서 바뀐 칸이 없습니다. 한 주만 바꾼 내용을 안내하려면 위에서 그 주의 날짜를 고르세요.')+'</p>')+
+    (U.week?'':'<div class="row" style="margin-top:8px"><button class="btn sm" data-act="refReset"'+(nt.n?'':' disabled')+'>안내 완료 (지금 시간표를 기준으로 다시 잡기)</button><span class="muted small">누르면 다음 안내문은 지금 이후 바뀐 것만 담습니다</span></div>')+'</section>';
+  h+='<section class="card noprint"><h2 style="margin-bottom:8px">인쇄·내보내기</h2><div class="row"><button class="btn" data-act="printFile" data-v="class">반별 인쇄용 파일</button><button class="btn" data-act="printFile" data-v="teacher">전담교사별 인쇄용 파일</button><button class="btn" data-act="csvGrade">학년 전체 CSV</button><button class="btn" data-act="csvTeacher">전담교사 CSV</button><button class="btn" data-act="pvToggle">'+(U.pv?'미리보기 닫기':'인쇄 미리보기')+'</button></div>'+
+    '<p class="muted small" style="margin:8px 0 0">인쇄용 파일(A4 가로)을 내려받아 열면 인쇄 창이 뜹니다. '+scope+'가 출력됩니다.</p></section>';
+  if(U.pv)h+='<div class="row noprint"><button class="btn sm '+(U.printKind==='class'?'on':'')+'" data-act="printKind" data-v="class">반별</button><button class="btn sm '+(U.printKind==='teacher'?'on':'')+'" data-act="printKind" data-v="teacher">전담교사별</button><button class="btn sm" data-act="printNow">바로 인쇄</button></div><div class="scroll" style="display:flex;flex-direction:column;gap:14px">'+sheets(U.printKind)+'</div>';
+  h+='<div class="noprint"><button class="btn sm" data-act="logToggle">변경 이력 '+(U.logOpen?'접기':'보기 ('+S.log.length+'건)')+'</button></div>'+(U.logOpen?vLog():'');
+  return h;
 }
 function weekTable(cellFn,cls){
   let h='<table class="tt big '+(cls||'')+'"><tr><th class="pn"></th>'+DAYS.map((_,d)=>'<th>'+dayLabel(d)+'</th>').join('')+'</tr>';
@@ -504,8 +541,7 @@ function vClass(x){
   const c=U.cls;
   let lost={};
   if(U.week)for(let d=0;d<5;d++)for(let p=0;p<S.periods[d];p++){const sid=x.G[key(c,d,p)];if(subj(sid)&&evAt(U.week,c,d,p))lost[sid]=(lost[sid]||0)+1}
-  let h='<div class="row">'+S.classes.map((n,i)=>'<button class="btn '+(i===c?'on':'')+'" data-act="cls" data-i="'+i+'">'+esc(n)+'</button>').join('')+'</div>';
-  h+='<div class="two"><section class="card"><h2 style="margin-bottom:8px">'+esc(S.classes[c])+' 주간 시간표</h2><div class="scroll"><div style="min-width:460px">'+weekTable((d,p)=>cellHTML(c,d,p,x,true))+'</div></div><div style="margin-top:10px">'+legend()+'</div></section>';
+  let h='<div class="two"><section class="card"><h2 style="margin-bottom:8px">'+esc(S.classes[c])+' 주간 시간표</h2><div class="scroll"><div style="min-width:460px">'+weekTable((d,p)=>cellHTML(c,d,p,x,true))+'</div></div><div style="margin-top:10px">'+legend()+'</div></section>';
   h+='<section class="card"><h2 style="margin-bottom:8px">과목별 시수</h2><table class="dt"><tr><th>과목</th><th>입력</th><th>기준</th><th>차이</th>'+(U.week?'<th>행사로 빠짐</th>':'')+'</tr>';
   let tn=0,ts=0;
   S.subjects.forEach(s=>{const n=x.an.hours[c][s.id]||0,st=s.std[c]||0,df=n-st;tn+=n;ts+=st;
@@ -513,7 +549,7 @@ function vClass(x){
     h+='<tr><td><i class="sw '+(t?'sp':'')+'" style="--h:'+(t?t.hue:s.hue)+'"></i> '+esc(s.name)+(t?' <span class="muted small">'+esc(t.name)+'</span>':'')+'</td><td'+(df?' class="bad"':'')+'>'+n+'</td><td>'+st+'</td><td'+(df?' class="bad"':'')+'>'+(df?(df>0?'+'+df+' 초과':df+' 부족'):'맞음')+'</td>'+(U.week?'<td>'+(lost[s.id]||'')+'</td>':'')+'</tr>'});
   const slots=S.periods.reduce((a,b)=>a+b,0);
   h+='<tr><td><b>합계</b></td><td'+(tn!==ts?' class="bad"':'')+'><b>'+tn+'</b></td><td><b>'+ts+'</b></td><td class="muted small">주 '+slots+'칸</td>'+(U.week?'<td></td>':'')+'</tr></table></section></div>';
-  return h+conflictList(x);
+  return h;
 }
 function teacherSlots(t,G){
   const m={};let n=0;
@@ -592,7 +628,12 @@ function vCal(){
 }
 function vSet(){
   const roomSel=(id,ch,cur,did)=>'<select id="'+id+'" data-ch="'+ch+'" data-id="'+did+'"><option value="">없음</option>'+[...new Set([...S.rooms,cur].filter(Boolean))].map(r=>'<option'+(r===cur?' selected':'')+'>'+esc(r)+'</option>').join('')+'</select>';
-  let h='<section class="card"><h2 style="margin-bottom:8px">기본 설정</h2><div class="row"><label class="field">제목<input type="text" id="set-title" data-ch="title" value="'+esc(S.title)+'" style="width:18em"></label>'+
+  let h='';
+  h+='<section class="card"><h2 style="margin-bottom:8px">입력·저장</h2><div class="row"><button class="btn pri" data-act="pasteOpen">엑셀 표 붙여넣기</button><button class="btn pri" data-act="neisOpen">나이스에서 가져오기</button><button class="btn" data-act="exportJSON">JSON 내보내기</button><label class="btn" for="imp" tabindex="0">JSON 가져오기</label><input type="file" id="imp" accept=".json,application/json" data-ch="import" hidden>'+
+    '<button class="btn danger" data-act="clearAsk">'+(S.sample?'샘플 지우기':'전체 비우기')+'</button><button class="btn" data-act="sampleAsk">샘플 다시 넣기</button></div>'+
+    '<p class="muted small" style="margin:8px 0 0">'+(U.saveStat==='ok'?'바꿀 때마다 이 브라우저에 자동 저장됩니다. 다른 컴퓨터로 옮기거나 백업하려면 JSON 내보내기를 쓰세요.':'<span class="bad">이 브라우저에서는 자동 저장이 되지 않습니다. 작업 후 반드시 JSON 내보내기로 저장하세요.</span>')+'</p>'+
+    '<p class="muted small" style="margin:4px 0 0">개인정보: 이 앱은 반·과목·교사·특별실 정보만 다룹니다. 학생 이름 등 개인정보를 넣는 칸은 없습니다.</p></section>';
+  h+='<section class="card"><h2 style="margin-bottom:8px">기본 설정</h2><div class="row"><label class="field">제목<input type="text" id="set-title" data-ch="title" value="'+esc(S.title)+'" style="width:18em"></label>'+
     S.classes.map((c,i)=>'<label class="field">반 이름<input type="text" id="cn'+i+'" data-ch="cname" data-i="'+i+'" value="'+esc(c)+'" style="width:5em"></label>').join('')+'</div>'+
     '<div class="row" style="margin-top:8px"><span>요일별 교시 수</span>'+DAYS.map((d,i)=>'<label class="ck">'+d+' <input type="number" min="1" max="8" id="pr'+i+'" data-ch="periods" data-i="'+i+'" value="'+S.periods[i]+'"></label>').join('')+'</div></section>';
   h+='<section class="card"><div class="row" style="margin-bottom:8px"><h2 class="grow">과목과 주당 기준시수</h2><button class="btn sm pri" data-act="sAdd">과목 추가</button></div><div class="scroll"><table class="dt" style="min-width:720px"><tr><th>과목 이름</th><th>색</th>'+S.classes.map(c=>'<th>'+esc(c)+' 시수</th>').join('')+'<th>특별실(담임 수업용)</th><th>담당</th><th></th></tr>'+
@@ -609,10 +650,6 @@ function vSet(){
     '</table></div><p class="muted small" style="margin:8px 0 0">전담교사가 맡은 과목·반의 수업만 전담 수업(진한 색)으로 계산합니다. 외부강사도 과목을 만들고 여기에 등록하면 겹침을 함께 검사합니다.</p></section>';
   h+='<section class="card"><h2 style="margin-bottom:8px">특별실</h2><div class="row">'+S.rooms.map((r,i)=>'<span class="pill mut">'+esc(r)+' <button class="btn sm" data-act="rDel" data-i="'+i+'" aria-label="'+esc(r)+' 삭제" style="border:0;padding:0 4px">✕</button></span>').join('')+
     '<input type="text" id="room-new" placeholder="새 특별실 이름" style="width:10em"><button class="btn sm" data-act="rAdd">추가</button></div></section>';
-  h+='<section class="card"><h2 style="margin-bottom:8px">입력·저장</h2><div class="row"><button class="btn pri" data-act="pasteOpen">엑셀 표 붙여넣기</button><button class="btn pri" data-act="neisOpen">나이스에서 가져오기</button><button class="btn" data-act="exportJSON">JSON 내보내기</button><label class="btn" for="imp" tabindex="0">JSON 가져오기</label><input type="file" id="imp" accept=".json,application/json" data-ch="import" hidden>'+
-    '<button class="btn danger" data-act="clearAsk">'+(S.sample?'샘플 지우기':'전체 비우기')+'</button><button class="btn" data-act="sampleAsk">샘플 다시 넣기</button></div>'+
-    '<p class="muted small" style="margin:8px 0 0">'+(U.saveStat==='ok'?'바꿀 때마다 이 브라우저에 자동 저장됩니다. 다른 컴퓨터로 옮기거나 백업하려면 JSON 내보내기를 쓰세요.':'<span class="bad">이 브라우저에서는 자동 저장이 되지 않습니다. 작업 후 반드시 JSON 내보내기로 저장하세요.</span>')+'</p>'+
-    '<p class="muted small" style="margin:4px 0 0">개인정보: 이 앱은 반·과목·교사·특별실 정보만 다룹니다. 학생 이름 등 개인정보를 넣는 칸은 없습니다.</p></section>';
   return h;
 }
 function vLog(){
@@ -620,25 +657,17 @@ function vLog(){
     (S.log.length?'<div class="scroll"><table class="dt" style="min-width:560px"><tr><th>언제</th><th>적용 범위</th><th>반</th><th style="text-align:left">무엇을 무엇으로</th></tr>'+S.log.map(l=>{const d=new Date(l.t);
       return '<tr><td>'+(d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+'</td><td>'+esc(l.scope)+'</td><td>'+esc(l.cls)+'</td><td style="text-align:left">'+esc(l.text)+'</td></tr>'}).join('')+'</table></div>':'<p class="muted">아직 변경 이력이 없습니다.</p>')+'</section>';
 }
-function vPrint(){
-  return '<section class="card noprint"><h2 style="margin-bottom:8px">인쇄·내보내기</h2><div class="row"><button class="btn '+(U.printKind==='class'?'on':'')+'" data-act="printKind" data-v="class">반별 시간표</button><button class="btn '+(U.printKind==='teacher'?'on':'')+'" data-act="printKind" data-v="teacher">전담교사별 시간표</button>'+
-    '<button class="btn pri" data-act="printFile">인쇄용 파일 내려받기 (A4 가로)</button><button class="btn" data-act="printNow">바로 인쇄</button><button class="btn" data-act="csvGrade">학년 전체 CSV</button><button class="btn" data-act="csvTeacher">전담교사 CSV</button></div>'+
-    '<p class="muted small" style="margin:8px 0 0">Claude 화면 안에서는 ‘바로 인쇄’가 열리지 않을 수 있습니다. 그럴 때는 인쇄용 파일을 내려받아 열면 인쇄 창이 뜹니다. 지금 보고 있는 범위('+(U.week?md(U.week)+' 주':'기본 시간표')+')가 출력됩니다.</p></section>'+
-    '<div class="scroll" style="display:flex;flex-direction:column;gap:14px">'+sheets(U.printKind)+'</div>';
-}
 function inspector(x){
-  if(!U.sel||!(U.tab==='grade'||U.tab==='class'))return '';
+  if(!U.sel||U.tab!=='tt')return '';
   const k=U.sel,[c,d,p]=pk(k); if(!(k in x.G))return '';
-  const sid=x.G[k],s=subj(sid),t=s&&teacherFor(sid,c),ev=evAt(U.week,c,d,p),room=s?roomFor(sid,c):'';
-  let h='<aside class="insp" aria-label="선택한 칸"><div class="row"><b class="grow">'+esc(S.classes[c])+' · '+slotName(d,p)+(U.week?' ('+md(addD(U.week,d))+')':'')+'</b><button class="btn sm" data-act="selClose">닫기</button></div>';
-  h+='<div class="small">'+(s?esc(s.name)+(t?' · '+esc(t.name):' · 담임')+(room?' · '+esc(room):''):'빈칸')+(ev?' · <b>'+esc(ev.name)+'</b>로 수업 없음':'')+(U.week&&S.weeks[U.week]&&k in S.weeks[U.week]?' · 이 주만 변경 (기본: '+esc(sname(S.base[k]))+')':'')+'</div>';
-  h+='<div class="small muted">과목을 누르면 입력하고 다음 교시로 넘어갑니다'+(U.week?' (이 주에만 적용)':'')+'</div><div class="row" style="gap:5px">'+S.subjects.map(q=>{const qt=teacherFor(q.id,c);
-    return '<button class="chip '+(qt?'sp ':'')+(q.id===sid?'cur':'')+'" style="--h:'+(qt?qt.hue:q.hue)+'" data-act="setSubj" data-id="'+q.id+'">'+esc(q.name)+'</button>'}).join('')+'<button class="btn sm" data-act="setSubj" data-id="">비우기</button></div>';
-  if(s&&!ev){
-    const cd=x.cand||{},ok=Object.values(cd).filter(v=>v==='ok').length,wn=Object.values(cd).filter(v=>v==='warn').length;
-    h+='<div class="row"><button class="btn sm '+(U.rec?'on':'')+'" data-act="recToggle">교환 추천 '+(U.rec?'켜짐':'꺼짐')+'</button><button class="btn sm '+(U.pick?'on':'')+'" data-act="pickToggle">'+(U.pick?'바꿀 칸을 누르세요…':'맞바꿀 칸 고르기')+'</button></div>';
-    if(U.rec)h+='<div class="small">충돌 없이 바꿀 수 있는 칸 <b style="color:var(--ok)">'+ok+'개(초록)</b>'+(wn?', 경고만 생기는 칸 <b style="color:var(--warn)">'+wn+'개(주황)</b>':'')+'. 흐린 칸은 바꾸면 충돌합니다.</div>';
-  }
+  const sid=x.G[k],s=subj(sid),t=s&&teacherFor(sid,c),ev=evAt(U.week,c,d,p),edit=U.edit||!s;
+  let h='<aside class="insp" aria-label="선택한 칸"><div class="row"><b class="grow">'+esc(S.classes[c])+' '+slotName(d,p)+' · '+(s?esc(s.name)+(t?' ('+esc(t.name)+')':''):'빈칸')+'</b>'+
+    (s&&!ev?'<button class="btn sm '+(U.edit?'on':'')+'" data-act="editToggle">과목 바꾸기</button>':'')+'<button class="btn sm" data-act="selClose" aria-label="닫기">✕</button></div>';
+  if(ev)h+='<div class="small">'+esc(ev.name)+'(으)로 수업이 없는 칸입니다.</div>';
+  else if(edit)h+='<div class="row" style="gap:5px">'+S.subjects.map(q=>{const qt=teacherFor(q.id,c);
+    return '<button class="chip '+(qt?'sp ':'')+(q.id===sid?'cur':'')+'" style="--h:'+(qt?qt.hue:q.hue)+'" data-act="setSubj" data-id="'+q.id+'">'+esc(q.name)+'</button>'}).join('')+'<button class="btn sm" data-act="setSubj" data-id="">비우기</button></div><div class="small muted">과목을 누르면 입력하고 다음 교시로 넘어갑니다'+(U.week?' (이 주에만 적용)':'')+'</div>';
+  else{const ok=Object.values(x.cand||{}).filter(v=>v==='ok').length;
+    h+='<div class="small">'+(ok?'<b style="color:var(--ok)">초록 칸 '+ok+'개</b> 중 하나를 누르면 충돌 없이 맞바꿉니다. 흐린 칸은 충돌이 생깁니다.':'충돌 없이 바꿀 수 있는 칸이 없습니다. 다른 반 전담 수업을 먼저 옮겨 보세요.')+'</div>'}
   return h+'</aside>';
 }
 function modal(){
@@ -652,7 +681,7 @@ function modal(){
   }else if(m.type==='confirm'){
     b='<h2>'+esc(m.title)+'</h2><p style="margin:0">'+esc(m.text)+'</p><div class="row" style="justify-content:flex-end"><button class="btn" data-act="modalClose">취소</button><button class="btn danger" data-act="'+m.act+'">'+esc(m.yes)+'</button></div>';
   }else if(m.type==='paste'){
-    b='<h2>엑셀 표 붙여넣기</h2><div class="row"><label class="field">넣을 곳<select id="paste-target"><option value="all">학년 전체 (열 = '+esc(S.classes.join(', '))+')</option>'+S.classes.map((c,i)=>'<option value="'+i+'"'+(U.tab==='class'&&U.cls===i?' selected':'')+'>'+esc(c)+'만 (열 = 월~금, 행 = 교시)</option>').join('')+'</select></label></div>'+
+    b='<h2>엑셀 표 붙여넣기</h2><div class="row"><label class="field">넣을 곳<select id="paste-target"><option value="all">학년 전체 (열 = '+esc(S.classes.join(', '))+')</option>'+S.classes.map((c,i)=>'<option value="'+i+'"'+(U.cls===i?' selected':'')+'>'+esc(c)+'만 (열 = 월~금, 행 = 교시)</option>').join('')+'</select></label></div>'+
       '<p class="muted small" style="margin:0">엑셀에서 과목 이름이 든 범위를 복사해 아래에 붙여넣으세요. 학년 전체는 행이 월1교시→금6교시 순서(29행 또는 30행)입니다. 요일·교시·반 제목 줄은 있어도 자동으로 건너뜁니다. 목록에 없는 과목 이름은 새 과목으로 추가됩니다.'+(U.week?' 지금은 <b>'+md(U.week)+' 주</b>에만 적용됩니다.':' 기본 시간표에 적용됩니다.')+'</p>'+
       '<textarea id="paste-txt" rows="9" style="width:100%;font-family:monospace;white-space:pre" placeholder="여기에 붙여넣기 (Ctrl+V)"></textarea><div class="row" style="justify-content:flex-end"><button class="btn" data-act="modalClose">취소</button><button class="btn pri" data-act="pasteApply">입력하기</button></div>';
   }else if(m.type==='neis'){
@@ -675,62 +704,66 @@ function modal(){
   }
   return '<div class="ovl noprint" data-act="ovl"><div class="dlg" role="dialog" aria-modal="true">'+b+'</div></div>';
 }
-const TABS=[['grade','학년 전체'],['class','반별'],['teacher','전담교사'],['room','특별실'],['hours','학기 시수'],['cal','행사 달력'],['log','변경 이력'],['print','인쇄·내보내기'],['set','설정']];
+const TABS=[['tt','시간표'],['teacher','전담·특별실'],['hours','학기 시수'],['cal','행사 달력'],['out','안내·출력'],['set','설정']];
 function render(){
   if(!S)return;
   const fid=document.activeElement&&document.activeElement.id;
   const G=buildGrid(U.week),an=analyze(G,U.week);
-  let cand=null; if(U.sel&&U.rec&&subj(G[U.sel])&&(U.tab==='grade'||U.tab==='class'))cand=candidates(U.sel,G,an);
+  let cand=null; if(U.sel&&!U.edit&&subj(G[U.sel])&&U.tab==='tt')cand=candidates(U.sel,G,an);
   const x={G,an,cand};
   const nE=an.items.filter(i=>i.type==='err'&&i.kind!=='시수').length,nW=an.items.filter(i=>i.type==='warn').length,nH=an.items.filter(i=>i.kind==='시수').length;
-  const nChg=U.week&&S.weeks[U.week]?Object.keys(S.weeks[U.week]).length:0;
-  let h='<header class="bar noprint"><div class="row"><h1 class="grow">'+esc(S.title)+'</h1>'+
-    (nE||nW||nH?(nE?'<button class="pill err" data-act="goConf">충돌 '+nE+'</button>':'')+(nH?'<button class="pill err" data-act="goConf">시수 '+nH+'</button>':'')+(nW?'<button class="pill warn" data-act="goConf">경고 '+nW+'</button>':''):'<span class="pill ok" style="cursor:default">충돌 없음</span>')+
-    '<button class="btn sm" data-act="undo"'+(undo.length?'':' disabled')+'>↶ 실행 취소</button><button class="btn sm" data-act="redo"'+(redo.length?'':' disabled')+'>↷ 다시 실행</button>'+
-    '<span class="small '+(U.saveStat==='ok'?'muted':'bad')+'">'+(U.saveStat==='ok'?'자동 저장됨':'자동 저장 안 됨')+'</span></div>'+
-    '<div class="row"><button class="btn sm '+(U.week?'':'on')+'" data-act="weekBase">기본 시간표</button><label class="ck small">주차별 변경: <input type="date" id="weekdate" data-ch="weekdate" value="'+esc(U.week||'')+'"></label>'+
-    (U.week?'<button class="btn sm" data-act="weekNav" data-v="-7" aria-label="이전 주">◀</button><button class="btn sm" data-act="weekNav" data-v="7" aria-label="다음 주">▶</button><span class="modebanner small">'+md(U.week)+'~'+md(addD(U.week,4))+' 주 · 기본과 다른 칸 '+nChg+'개</span>'+(nChg?'<button class="btn sm danger" data-act="weekResetAsk">이 주 변경 되돌리기</button>':''):'<span class="muted small">날짜를 고르면 그 주만 따로 바꿀 수 있습니다</span>')+
-    (S.sample?'<span class="grow"></span><span class="pill mut">샘플 데이터</span><button class="btn sm danger" data-act="clearAsk">샘플 지우기</button>':'')+'</div>'+
+  const pill=nE||nH?'<button class="pill err" data-act="goConf">'+[nE?'충돌 '+nE:'',nH?'시수 '+nH:''].filter(Boolean).join(' · ')+'</button>':nW?'<button class="pill warn" data-act="goConf">경고 '+nW+'</button>':'<span class="pill ok" style="cursor:default">충돌 없음</span>';
+  let h='<header class="bar noprint"><div class="row"><h1 class="grow">'+esc(S.title)+'</h1>'+pill+
+    '<button class="btn sm '+(U.week?'':'on')+'" data-act="weekBase">기본 시간표</button><label class="ck small">한 주만: <input type="date" id="weekdate" data-ch="weekdate" value="'+esc(U.week||'')+'"></label>'+
+    (U.week?'<button class="btn sm" data-act="weekNav" data-v="-7" aria-label="이전 주">◀</button><button class="btn sm" data-act="weekNav" data-v="7" aria-label="다음 주">▶</button>':'')+
+    '<button class="btn sm" data-act="undo" title="실행 취소 (Ctrl+Z)" aria-label="실행 취소"'+(undo.length?'':' disabled')+'>↶</button><button class="btn sm" data-act="redo" title="다시 실행" aria-label="다시 실행"'+(redo.length?'':' disabled')+'>↷</button>'+
+    (U.saveStat==='ok'?'':'<span class="small bad">자동 저장 안 됨 · 설정에서 JSON 내보내기</span>')+'</div>'+
     '<nav class="tabs">'+TABS.map(([id,n])=>'<button class="tab '+(U.tab===id?'on':'')+'" data-act="tab" data-v="'+id+'">'+n+'</button>').join('')+'</nav></header><main>';
-  h+=({grade:vGrade,class:vClass,teacher:vTeacher,room:vRoom,hours:vHours,cal:vCal,log:vLog,print:vPrint,set:vSet})[U.tab](x);
+  h+=({tt:vTT,teacher:x=>vTeacher(x)+vRoom(x),hours:vHours,cal:vCal,out:vOut,set:vSet})[U.tab](x);
   h+='</main>'+inspector(x)+modal();
   app.innerHTML=h;
   if(fid){const e=document.getElementById(fid);if(e)try{e.focus({preventScroll:true})}catch(_){}}
 }
 // ── 이벤트 ──
 function onCell(k){
-  if(U.pick&&U.sel&&U.sel!==k){const a=U.sel;trySwap(a,k);return}
-  U.sel=U.sel===k?null:k;U.pick=false;render();
+  if(U.sel===k){U.sel=null;U.edit=false;render();return}
+  if(U.sel&&!U.edit&&pk(k)[0]===pk(U.sel)[0]){const G=buildGrid(U.week);
+    if(subj(G[U.sel])&&G[k]!==G[U.sel]&&!evAt(U.week,...pk(U.sel))&&!evAt(U.week,...pk(k))){trySwap(U.sel,k);return}}
+  U.sel=k;U.edit=false;render();
 }
 function nextSlot(k){const[c,d,p]=pk(k);if(p+1<S.periods[d])return key(c,d,p+1);if(d<4)return key(c,d+1,0);return k}
 const ACT={
-  tab(e){U.tab=e.dataset.v;U.sel=null;U.pick=false;render();scrollTo(0,0)},
+  tab(e){U.tab=e.dataset.v;U.sel=null;U.edit=false;render();scrollTo(0,0)},
   layout(e){U.layout=e.dataset.v;render()},
   cls(e){U.cls=+e.dataset.i;U.sel=null;render()},
   tch(e){U.tch=e.dataset.id;render()},
   absDay(e){U.absDay=+e.dataset.i;render()},
   undo:doUndo,redo:doRedo,
-  goConf(){if(U.tab!=='grade'&&U.tab!=='class')U.tab='grade';U.hoursOpen=true;render();const c=document.getElementById('conf');if(c)c.scrollIntoView({block:'center'})},
+  goConf(){U.tab='tt';U.hoursOpen=true;render();const c=document.getElementById('conf');if(c)c.scrollIntoView({block:'center'})},
   toggleHours(){U.hoursOpen=!U.hoursOpen;render()},
   weekBase(){U.week=null;U.sel=null;render()},
   weekNav(e){U.week=addD(U.week,+e.dataset.v);U.sel=null;render()},
-  goWeek(e){U.week=monOf(e.dataset.d);U.tab='grade';U.sel=null;render();scrollTo(0,0)},
+  goWeek(e){U.week=monOf(e.dataset.d);U.tab='tt';U.sel=null;render();scrollTo(0,0)},
   weekResetAsk(){U.modal={type:'confirm',title:'이 주 변경 되돌리기',text:md(U.week)+' 주의 임시 변경을 모두 지우고 기본 시간표로 되돌립니다.',yes:'되돌리기',act:'weekReset'};render()},
   weekReset(){U.modal=null;mutate('전체','이 주 변경을 모두 되돌림',()=>{delete S.weeks[U.week]})},
-  selClose(){U.sel=null;U.pick=false;render()},
-  recToggle(){U.rec=!U.rec;render()},
-  pickToggle(){U.pick=!U.pick;render()},
+  selClose(){U.sel=null;U.edit=false;render()},
+  editToggle(){U.edit=!U.edit;render()},
+  pvToggle(){U.pv=!U.pv;render()},
+  logToggle(){U.logOpen=!U.logOpen;render()},
+  noticeCopy(){const t=document.getElementById('notice-txt');
+    try{navigator.clipboard.writeText(t.value).then(()=>toast('안내문을 복사했습니다. 메신저에 붙여넣으세요'),()=>{t.select();toast('선택했습니다. Ctrl+C로 복사하세요')})}catch(_){t.select();toast('선택했습니다. Ctrl+C로 복사하세요')}},
+  refReset(){mutate('전체','안내 완료: 기준 시간표를 다시 잡음',()=>{S.ref=Object.assign({},S.base)});toast('지금 시간표를 기준으로 잡았습니다')},
   setSubj(e){const k=U.sel,sid=e.dataset.id,[c,d,p]=pk(k),old=buildGrid(U.week)[k];
     if(evAt(U.week,c,d,p)){toast('행사로 수업이 없는 칸입니다');return}
     U.sel=nextSlot(k);
     if(old===sid){render();return}
     mutate(S.classes[c],slotName(d,p)+': '+sname(old)+' → '+sname(sid),()=>setCell(k,sid))},
   swapGo(e){trySwap(e.dataset.a,e.dataset.b)},
-  swapForce(){const m=U.modal;U.modal=null;U.sel=null;U.pick=false;doSwap(m.k1,m.k2)},
+  swapForce(){const m=U.modal;U.modal=null;U.sel=null;doSwap(m.k1,m.k2)},
   modalClose(){U.modal=null;render()},
   ovl(e,ev){if(ev.target===e){U.modal=null;render()}},
   clearAsk(){U.modal={type:'confirm',title:S.sample?'샘플 지우기':'전체 비우기',text:'시간표, 주차별 변경, 행사, 전담교사를 모두 지우고 빈 시간표로 시작합니다. 과목 목록과 기준시수는 남겨 둡니다. (실행 취소로 되돌릴 수 있습니다)',yes:'지우기',act:'clearDo'};render()},
-  clearDo(){U.modal=null;U.sel=null;mutate('전체','시간표 비우기',()=>{S.base={};S.weeks={};S.events=[];S.teachers=[];S.sample=false});toast('비웠습니다. 설정 탭에서 전담교사를 넣고 시간표를 입력하세요')},
+  clearDo(){U.modal=null;U.sel=null;mutate('전체','시간표 비우기',()=>{S.base={};S.weeks={};S.events=[];S.teachers=[];S.ref={};S.sample=false});toast('비웠습니다. 설정 탭에서 전담교사를 넣고 시간표를 입력하세요')},
   sampleAsk(){U.modal={type:'confirm',title:'샘플 다시 넣기',text:'지금 내용을 샘플 데이터로 바꿉니다. (실행 취소로 되돌릴 수 있습니다)',yes:'샘플 넣기',act:'sampleDo'};render()},
   sampleDo(){U.modal=null;U.sel=null;mutate('전체','샘플 데이터 넣기',()=>{const lg=S.log,ns=S.neis;S=sample();S.log=lg;S.neis=ns})},
   pasteOpen(){U.modal={type:'paste'};render();const t=document.getElementById('paste-txt');if(t)t.focus()},
@@ -777,7 +810,7 @@ const ACT={
   logClear(){S.log=[];save();render()},
   printKind(e){U.printKind=e.dataset.v;render()},
   printNow(){try{window.print()}catch(_){}toast('인쇄 창이 안 뜨면 인쇄용 파일을 내려받으세요')},
-  printFile(){saveFile((U.printKind==='class'?'반별':'전담교사별')+'시간표_인쇄용.html','<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(S.title)+'</title><style>'+PRINT_CSS+'</style></head><body>'+sheets(U.printKind)+'<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>','text/html')},
+  printFile(e){const kd=e.dataset.v||U.printKind;saveFile((kd==='class'?'반별':'전담교사별')+'시간표_인쇄용.html','<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>'+esc(S.title)+'</title><style>'+PRINT_CSS+'</style></head><body>'+sheets(kd)+'<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>','text/html')},
   csvGrade(){saveFile('학년전체시간표.csv',gradeCSV(),'text/csv')},
   csvTeacher(){saveFile('전담교사시간표.csv',teacherCSV(),'text/csv')},
 };
@@ -812,7 +845,7 @@ app.addEventListener('keydown',ev=>{
   if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches('label[for=imp]')){ev.preventDefault();document.getElementById('imp').click()}
 });
 document.addEventListener('keydown',ev=>{
-  if(ev.key==='Escape'){if(U.modal){U.modal=null;render()}else if(U.sel){U.sel=null;U.pick=false;render()}}
+  if(ev.key==='Escape'){if(U.modal){U.modal=null;render()}else if(U.sel){U.sel=null;U.edit=false;render()}}
   const inField=/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName);
   if((ev.ctrlKey||ev.metaKey)&&!inField&&ev.key.toLowerCase()==='z'){ev.preventDefault();ev.shiftKey?doRedo():doUndo()}
   if((ev.ctrlKey||ev.metaKey)&&!inField&&ev.key.toLowerCase()==='y'){ev.preventDefault();doRedo()}
